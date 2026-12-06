@@ -1,3 +1,5 @@
+import type { OrderStatus } from '@/types/order'
+
 export type SubmissionStatus = 'in_progress' | 'completed'
 
 export interface SubmissionHistoryItem {
@@ -10,6 +12,9 @@ export interface SubmissionHistoryItem {
 }
 
 export interface SubmissionOrderPreview {
+  orderId?: string
+  orderCode?: string
+  status?: OrderStatus
   customerName?: string
   productName?: string
   brand?: string

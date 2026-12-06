@@ -20,7 +20,7 @@ export const useChallengeStore = defineStore('challenge', () => {
 
   const progressPercent = computed(() => {
     if (!today.value || today.value.totalCodes === 0) return 0
-    return Math.round((today.value.submitted / today.value.totalCodes) * 100)
+    return Math.round((today.value.correct / today.value.totalCodes) * 100)
   })
 
   const isCompleted = computed(

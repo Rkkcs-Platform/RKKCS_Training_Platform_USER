@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Check, Printer } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { getErrorMessage, showRequestFailed, showSuccess } from '@/common'
@@ -9,6 +10,14 @@ import SectionCard from '@/components/shared/SectionCard.vue'
 import ShipmentTracking from '@/components/shared/ShipmentTracking.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   fetchMapCities,
@@ -28,12 +37,42 @@ const route = useRoute()
 const router = useRouter()
 const ordersStore = useOrdersStore()
 const isSaving = ref(false)
+const showPackingSlip = ref(false)
+const packedItems = ref<Record<string, boolean>>({})
 const products = ref<ProductListItem[]>([])
 const cities = ref<MapCity[]>([])
 
 function translateProductName(name: string) {
   if (/^Sản phẩm mặc định$/i.test(name)) return t('orders.defaultProduct')
   return name
+}
+
+function extractVariantLabel(sku?: string) {
+  if (!sku) return ''
+  const parts = sku.split('-').filter(Boolean)
+  if (parts.length <= 2) return ''
+  return parts.slice(2).join(' · ')
+}
+
+function togglePackedItem(itemId: string) {
+  packedItems.value = {
+    ...packedItems.value,
+    [itemId]: !packedItems.value[itemId],
+  }
+}
+
+const packedCount = computed(() => {
+  const items = ordersStore.detail?.items ?? []
+  return items.filter((item) => packedItems.value[item.id]).length
+})
+
+const includedTaxAmount = computed(() => {
+  const amount = ordersStore.detail?.amount ?? 0
+  return Math.floor(amount / 11)
+})
+
+function printPackingSlip() {
+  window.print()
 }
 
 const form = reactive({
@@ -100,6 +139,7 @@ function syncFormFromDetail() {
 
 async function loadDetail(id: string) {
   try {
+    packedItems.value = {}
     await ordersStore.loadOrderDetail(id)
     syncFormFromDetail()
   } catch {
@@ -197,7 +237,18 @@ watch(
           {{ t('orders.shipmentCode') }}: {{ ordersStore.detail.shipment.shipmentCode }}
         </p>
       </div>
-      <StatusBadge :status="ordersStore.detail.status" />
+      <div class="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          class="gap-1.5"
+          @click="showPackingSlip = true"
+        >
+          <Printer class="size-4" />
+          <span>{{ t('orders.printSlip') }}</span>
+        </Button>
+        <StatusBadge :status="ordersStore.detail.status" />
+      </div>
     </div>
 
     <SectionCard :title="t('orders.productsTitle')">
@@ -207,45 +258,171 @@ watch(
       >
         {{ t('orders.noProducts') }}
       </div>
-      <div v-else class="space-y-2">
-        <div
-          v-for="item in ordersStore.detail.items"
-          :key="item.id"
-          class="flex items-center justify-between gap-3 rounded-xl border p-3"
-        >
-          <div class="flex min-w-0 items-center gap-3">
-            <img
-              v-if="item.imageUrl"
-              :src="item.imageUrl"
-              :alt="item.productName"
-              class="size-12 shrink-0 rounded-lg object-cover"
-            />
-            <div class="min-w-0">
-              <p v-if="item.brand" class="text-xs text-muted-foreground">
-                {{ item.brand }}
+      <template v-else>
+        <div class="mb-3 flex items-center justify-between text-xs text-muted-foreground">
+          <span>
+            {{ t('orders.packedCount', { checked: packedCount, total: ordersStore.detail.items.length }) }}
+          </span>
+        </div>
+        <div class="space-y-2">
+          <div
+            v-for="item in ordersStore.detail.items"
+            :key="item.id"
+            :class="[
+              'flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 transition-colors',
+              packedItems[item.id]
+                ? 'border-emerald-200 bg-emerald-50/40'
+                : 'hover:bg-muted/30',
+            ]"
+            @click="togglePackedItem(item.id)"
+          >
+            <div class="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                :class="[
+                  'flex size-5 shrink-0 items-center justify-center rounded border transition-colors',
+                  packedItems[item.id]
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-muted-foreground/40 bg-background',
+                ]"
+                @click.stop="togglePackedItem(item.id)"
+              >
+                <Check v-if="packedItems[item.id]" class="size-3.5" />
+              </button>
+              <img
+                v-if="item.imageUrl"
+                :src="item.imageUrl"
+                :alt="item.productName"
+                class="size-12 shrink-0 rounded-lg object-cover"
+              />
+              <div class="min-w-0">
+                <p v-if="item.brand" class="text-xs font-medium text-muted-foreground">
+                  {{ item.brand }}
+                </p>
+                <p class="font-semibold">{{ translateProductName(item.productName) }}</p>
+                <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <span class="font-mono">{{ item.sku || item.productCode }}</span>
+                  <span
+                    v-if="extractVariantLabel(item.sku)"
+                    class="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+                  >
+                    {{ extractVariantLabel(item.sku) }}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="shrink-0 text-right">
+              <p class="font-semibold tabular-nums">
+                {{ formatCurrency(item.lineTotal) }}
               </p>
-              <p class="font-semibold">{{ translateProductName(item.productName) }}</p>
-              <p class="text-xs text-muted-foreground">
-                {{ item.sku || item.productCode }} · x{{ item.quantity }}
+              <p class="text-[11px] tabular-nums text-muted-foreground">
+                {{ formatCurrency(item.unitPrice) }} × {{ item.quantity }}
               </p>
             </div>
           </div>
-          <p class="shrink-0 text-right font-semibold">
-            {{ formatCurrency(item.lineTotal) }}
-            <span class="block text-[10px] font-normal text-muted-foreground">
-              {{ t('orders.taxIncluded') }}
-            </span>
+        </div>
+
+        <div class="mt-4 space-y-1.5 border-t pt-3 text-sm">
+          <div class="flex items-center justify-between text-muted-foreground">
+            <span>{{ t('orders.subtotal') }}</span>
+            <span class="tabular-nums">{{ formatCurrency(ordersStore.detail.amount) }}</span>
+          </div>
+          <div class="flex items-center justify-between text-muted-foreground">
+            <span>{{ t('orders.shippingFee') }}</span>
+            <span class="font-medium text-emerald-700">{{ t('orders.freeShipping') }}</span>
+          </div>
+          <div v-if="ordersStore.detail.payment" class="flex items-center justify-between text-muted-foreground">
+            <span>{{ t('orders.paymentMethod') }}</span>
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-foreground">{{ ordersStore.detail.payment.method || '—' }}</span>
+              <StatusBadge :status="ordersStore.detail.payment.status" />
+            </div>
+          </div>
+          <div class="flex items-center justify-between border-t pt-2 text-base font-semibold">
+            <span>{{ t('orders.total') }}</span>
+            <span class="tabular-nums">{{ formatCurrency(ordersStore.detail.amount) }}</span>
+          </div>
+          <p class="text-right text-xs text-muted-foreground">
+            {{ t('orders.consumptionTax') }}: {{ formatCurrency(includedTaxAmount) }}
           </p>
         </div>
-      </div>
-      <p class="mt-3 text-sm font-medium">
-        {{ t('orders.total') }}:
-        {{ formatCurrency(ordersStore.detail.amount) }}
-        <span class="text-xs font-normal text-muted-foreground">
-          {{ t('orders.taxIncluded') }}
-        </span>
-      </p>
+      </template>
     </SectionCard>
+
+    <Dialog v-model:open="showPackingSlip">
+      <DialogContent class="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ t('orders.packingSlipTitle') }}</DialogTitle>
+          <DialogDescription>
+            {{ ordersStore.detail.orderCode }} · {{ ordersStore.detail.transactionCode }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="space-y-4 rounded-xl border bg-muted/20 p-4 text-sm">
+          <div class="flex items-start justify-between gap-2 border-b pb-3">
+            <div>
+              <p class="text-xs text-muted-foreground">{{ t('orders.recipient') }}</p>
+              <p class="font-semibold">{{ ordersStore.detail.customer.fullName || '—' }}</p>
+              <p v-if="ordersStore.detail.customer.phone" class="text-xs text-muted-foreground">
+                {{ ordersStore.detail.customer.phone }}
+              </p>
+              <p v-if="ordersStore.detail.shipment?.deliveryAddress" class="mt-1 text-xs text-muted-foreground">
+                {{ cleanText(ordersStore.detail.shipment.deliveryAddress) }}
+              </p>
+            </div>
+            <div class="text-right font-mono text-xs">
+              <p class="font-semibold">{{ ordersStore.detail.orderCode }}</p>
+              <p class="text-muted-foreground">{{ ordersStore.detail.transactionCode }}</p>
+              <p v-if="ordersStore.detail.shipment" class="text-muted-foreground">
+                {{ ordersStore.detail.shipment.shipmentCode }}
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div
+              v-for="item in ordersStore.detail.items"
+              :key="`slip-${item.id}`"
+              class="flex items-center justify-between gap-2 text-xs"
+            >
+              <div class="min-w-0">
+                <p class="font-medium">{{ translateProductName(item.productName) }}</p>
+                <p class="font-mono text-[11px] text-muted-foreground">
+                  {{ item.sku || item.productCode }} · {{ formatCurrency(item.unitPrice) }} × {{ item.quantity }}
+                </p>
+              </div>
+              <span class="shrink-0 font-semibold tabular-nums">
+                {{ formatCurrency(item.lineTotal) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="border-t pt-2 text-xs">
+            <div v-if="ordersStore.detail.payment" class="mb-1 flex items-center justify-between text-muted-foreground">
+              <span>{{ t('orders.paymentMethod') }}</span>
+              <span>{{ ordersStore.detail.payment.method || '—' }}</span>
+            </div>
+            <div class="flex items-center justify-between font-semibold text-sm">
+              <span>{{ t('orders.total') }}</span>
+              <span class="tabular-nums">{{ formatCurrency(ordersStore.detail.amount) }}</span>
+            </div>
+            <p class="text-right text-[11px] text-muted-foreground">
+              {{ t('orders.consumptionTax') }}: {{ formatCurrency(includedTaxAmount) }}
+            </p>
+          </div>
+        </div>
+
+        <DialogFooter class="gap-2 sm:justify-end">
+          <Button variant="outline" @click="showPackingSlip = false">
+            {{ t('orders.close') }}
+          </Button>
+          <Button class="gap-1.5" @click="printPackingSlip">
+            <Printer class="size-4" />
+            <span>{{ t('orders.printNow') }}</span>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <SectionCard
       v-if="ordersStore.detail.shipment"

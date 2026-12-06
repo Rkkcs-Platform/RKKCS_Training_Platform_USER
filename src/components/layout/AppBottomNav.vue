@@ -38,7 +38,7 @@ function isActive(name: string) {
           :is="item.icon"
           :class="cn('size-5', isActive(item.name) && 'stroke-[2.5px]')"
         />
-        <span class="truncate">{{ t(item.labelKey).split(' ')[0] }}</span>
+        <span class="truncate">{{ t(`bottomNav.${item.name}`) }}</span>
       </RouterLink>
     </div>
   </nav>
