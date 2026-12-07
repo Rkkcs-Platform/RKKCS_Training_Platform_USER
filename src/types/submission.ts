@@ -1,9 +1,11 @@
 import type { OrderStatus } from '@/types/order'
+import type { ChallengeBatchType } from '@/types/challenge'
 
 export type SubmissionStatus = 'in_progress' | 'completed'
 
 export interface SubmissionHistoryItem {
   date: string
+  batchType?: ChallengeBatchType
   correct: number
   wrong: number
   accuracy: number
@@ -35,6 +37,7 @@ export interface SubmissionAnswer {
 
 export interface SubmissionDetail {
   date: string
+  batchType?: ChallengeBatchType
   totalCodes: number
   submitted: number
   correct: number

@@ -1,3 +1,4 @@
+import type { ChallengeBatchType } from '@/types/challenge'
 import type {
   SubmissionDetail,
   SubmissionHistoryResponse,
@@ -12,9 +13,13 @@ export async function fetchSubmissionHistory(page = 1, limit = 30) {
   return data
 }
 
-export async function fetchSubmissionByDate(date: string) {
+export async function fetchSubmissionByDate(
+  date: string,
+  batchType: ChallengeBatchType = 'daily',
+) {
   const { data } = await api.get<SubmissionDetail>(
     `/batches/history/${date}`,
+    { params: { batchType } },
   )
   return data
 }

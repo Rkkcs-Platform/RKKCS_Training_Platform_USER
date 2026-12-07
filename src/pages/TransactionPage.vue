@@ -171,6 +171,18 @@ async function loadChallenge() {
   }
 }
 
+async function switchBatchType(batchType: 'daily' | 'supplement') {
+  codeInput.value = ''
+  lastSubmitFeedback.value = null
+  listFilter.value = 'all'
+  listSearch.value = ''
+  try {
+    await challengeStore.setBatchType(batchType)
+  } catch {
+    showChallengeLoadFailed()
+  }
+}
+
 onMounted(() => {
   void loadChallenge()
 })
@@ -369,6 +381,33 @@ async function navigateToOrder(code: string, orderId?: string) {
 
 <template>
   <div class="relative space-y-5">
+    <div class="inline-flex w-full rounded-xl border bg-muted/40 p-1 sm:w-auto">
+      <button
+        type="button"
+        :class="[
+          'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors sm:flex-none',
+          challengeStore.activeBatchType === 'daily'
+            ? 'bg-background text-foreground shadow-xs'
+            : 'text-muted-foreground hover:text-foreground',
+        ]"
+        @click="switchBatchType('daily')"
+      >
+        {{ t('transactions.tabDaily') }}
+      </button>
+      <button
+        type="button"
+        :class="[
+          'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors sm:flex-none',
+          challengeStore.activeBatchType === 'supplement'
+            ? 'bg-background text-sky-700 shadow-xs'
+            : 'text-muted-foreground hover:text-foreground',
+        ]"
+        @click="switchBatchType('supplement')"
+      >
+        {{ t('transactions.tabSupplement') }}
+      </button>
+    </div>
+
     <Teleport to="body">
       <div
         v-if="isSubmitBusy"
@@ -397,6 +436,17 @@ async function navigateToOrder(code: string, orderId?: string) {
     </div>
 
     <div
+      v-else-if="challengeStore.supplementNotReady"
+      class="rounded-xl border border-dashed bg-card p-10 text-center"
+    >
+      <p class="font-medium">{{ t('transactions.supplementNotReadyTitle') }}</p>
+      <Button variant="outline" class="mt-4 gap-1.5" @click="loadChallenge">
+        <RefreshCw class="size-4" />
+        {{ t('transactions.reloadBatch') }}
+      </Button>
+    </div>
+
+    <div
       v-else-if="challengeStore.today"
       class="space-y-5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0"
     >
@@ -404,19 +454,10 @@ async function navigateToOrder(code: string, orderId?: string) {
       <!-- Mobile compact progress header so the code input stays near the top -->
       <div class="rounded-2xl border bg-card p-3.5 shadow-xs sm:hidden">
         <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <StatusBadge
-              :status="batchStatusTone"
-              :label="batchStatusLabel"
-            />
-            <span
-              v-if="!challengeStore.isCompleted"
-              class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700"
-            >
-              <span class="size-1.5 animate-pulse rounded-full bg-emerald-500" />
-              {{ t('transactions.liveShift') }}
-            </span>
-          </div>
+          <StatusBadge
+            :status="batchStatusTone"
+            :label="batchStatusLabel"
+          />
           <span class="text-xs font-medium text-muted-foreground">
             {{ formatChallengeDate(challengeStore.today.date) }}
           </span>

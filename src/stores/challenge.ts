@@ -6,16 +6,22 @@ import {
   resubmitCodeRequest,
   submitCodeRequest,
 } from '@/services/challenge.service'
-import type { SubmitCodeResponse, TodayChallenge } from '@/types/challenge'
+import type {
+  ChallengeBatchType,
+  SubmitCodeResponse,
+  TodayChallenge,
+} from '@/types/challenge'
 import type { SubmissionAnswer, SubmissionDetail } from '@/types/submission'
 
 export const useChallengeStore = defineStore('challenge', () => {
+  const activeBatchType = ref<ChallengeBatchType>('daily')
   const today = ref<TodayChallenge | null>(null)
   const todayResult = ref<SubmissionDetail | null>(null)
   const isLoading = ref(false)
   const isLoadingResult = ref(false)
   const isSubmitting = ref(false)
   const loadFailed = ref(false)
+  const supplementNotReady = ref(false)
   const lastFeedback = ref<'correct' | 'wrong' | null>(null)
 
   const progressPercent = computed(() => {
@@ -27,15 +33,26 @@ export const useChallengeStore = defineStore('challenge', () => {
     () => today.value?.status === 'completed',
   )
 
-  async function loadToday() {
+  async function loadToday(batchType: ChallengeBatchType = activeBatchType.value) {
+    activeBatchType.value = batchType
     isLoading.value = true
     loadFailed.value = false
+    supplementNotReady.value = false
 
     try {
-      today.value = await fetchTodayChallenge()
+      const data = await fetchTodayChallenge(batchType)
+
+      if (data.exists === false) {
+        today.value = null
+        todayResult.value = null
+        supplementNotReady.value = true
+        return
+      }
+
+      today.value = data
 
       if (today.value.submitted > 0) {
-        await loadTodayResult()
+        await loadTodayResult(batchType)
       } else {
         todayResult.value = null
       }
@@ -48,11 +65,18 @@ export const useChallengeStore = defineStore('challenge', () => {
     }
   }
 
-  async function loadTodayResult() {
+  async function setBatchType(batchType: ChallengeBatchType) {
+    if (activeBatchType.value === batchType && (today.value || supplementNotReady.value)) {
+      return
+    }
+    await loadToday(batchType)
+  }
+
+  async function loadTodayResult(batchType: ChallengeBatchType = activeBatchType.value) {
     isLoadingResult.value = true
 
     try {
-      todayResult.value = await fetchTodayResult()
+      todayResult.value = await fetchTodayResult(batchType)
     } catch {
       todayResult.value = null
     } finally {
@@ -65,7 +89,7 @@ export const useChallengeStore = defineStore('challenge', () => {
     lastFeedback.value = null
 
     try {
-      const result = await submitCodeRequest(code)
+      const result = await submitCodeRequest(code, activeBatchType.value)
       lastFeedback.value = result.isCorrect ? 'correct' : 'wrong'
 
       if (today.value) {
@@ -77,12 +101,12 @@ export const useChallengeStore = defineStore('challenge', () => {
           status: result.completed ? 'completed' : 'in_progress',
         }
         if (!todayResult.value && result.submitted > 1) {
-          await loadTodayResult()
+          await loadTodayResult(activeBatchType.value)
         } else {
           rememberAnswer(code, result)
         }
       } else {
-        await loadToday()
+        await loadToday(activeBatchType.value)
       }
 
       return result
@@ -100,7 +124,7 @@ export const useChallengeStore = defineStore('challenge', () => {
     lastFeedback.value = null
 
     try {
-      const result = await resubmitCodeRequest(order, code)
+      const result = await resubmitCodeRequest(order, code, activeBatchType.value)
       lastFeedback.value = result.isCorrect ? 'correct' : 'wrong'
 
       if (today.value) {
@@ -112,7 +136,7 @@ export const useChallengeStore = defineStore('challenge', () => {
       }
 
       if (!todayResult.value && result.submitted > 1) {
-        await loadTodayResult()
+        await loadTodayResult(activeBatchType.value)
       } else {
         rememberAnswer(code, result)
       }
@@ -167,16 +191,19 @@ export const useChallengeStore = defineStore('challenge', () => {
   }
 
   return {
+    activeBatchType,
     today,
     todayResult,
     isLoading,
     isLoadingResult,
     isSubmitting,
     loadFailed,
+    supplementNotReady,
     lastFeedback,
     progressPercent,
     isCompleted,
     loadToday,
+    setBatchType,
     loadTodayResult,
     submitCode,
     resubmitCode,
