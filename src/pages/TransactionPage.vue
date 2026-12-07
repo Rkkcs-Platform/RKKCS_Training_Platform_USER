@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { AlertTriangle, ExternalLink, Loader2, Pencil, RefreshCw, Upload } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, CornerDownLeft, ExternalLink, Hash, Loader2, Pencil, RefreshCw, Search, Upload, Volume2, VolumeX, X, XCircle } from 'lucide-vue-next'
 import logoUrl from '@/assets/logo.png'
 import { useI18n } from 'vue-i18n'
 import {
@@ -29,25 +29,57 @@ import { fetchOrderByTransactionCode } from '@/services/order.service'
 import { useChallengeStore } from '@/stores/challenge'
 import { useAuthStore } from '@/stores/auth'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const labels = PAGE_LABELS.challenge
 const challengeStore = useChallengeStore()
 const authStore = useAuthStore()
-const codesInput = ref('')
+const codeInputRef = ref<HTMLInputElement | null>(null)
+const codeInput = ref('')
 const isUploading = ref(false)
 const navigatingCode = ref<string | null>(null)
 const showCompletedDialog = ref(false)
+const lastSubmitFeedback = ref<{ isCorrect: boolean, code: string, message: string } | null>(null)
+const listFilter = ref<'all' | 'correct' | 'wrong'>('all')
+const listSearch = ref('')
+const recentHighlightedCode = ref<string | null>(null)
+let recentHighlightTimer: ReturnType<typeof setTimeout> | null = null
+const soundEnabled = ref(typeof localStorage !== 'undefined' ? localStorage.getItem('rkkcs_sound_enabled') !== 'false' : true)
 
 // Track inline edit state for wrong answers in the list
 const editingAnswers = reactive<Record<number, { code: string, loading: boolean }>>({})
 
-const parsedCodes = computed(() =>
-  codesInput.value
-    .split(/\r?\n/)
-    .map((line) => line.trim().toUpperCase())
-    .filter(Boolean),
+const normalizedCode = computed(() =>
+  codeInput.value.replace(/\s+/g, '').toUpperCase(),
 )
+
+const hasInvalidChars = computed(() =>
+  /[^A-Za-z0-9\s]/.test(codeInput.value),
+)
+
+const isDuplicateCode = computed(() => {
+  if (!normalizedCode.value || !challengeStore.todayResult?.answers.length) {
+    return false
+  }
+  return challengeStore.todayResult.answers.some(
+    (answer) =>
+      answer.isCorrect
+      && answer.inputCode.trim().toUpperCase() === normalizedCode.value,
+  )
+})
+
+const duplicateWrongAnswer = computed(() => {
+  if (!normalizedCode.value || !challengeStore.todayResult?.answers.length) {
+    return null
+  }
+  return (
+    challengeStore.todayResult.answers.find(
+      (answer) =>
+        !answer.isCorrect
+        && answer.inputCode.trim().toUpperCase() === normalizedCode.value,
+    ) ?? null
+  )
+})
 
 const remaining = computed(() => {
   if (!challengeStore.today) return 0
@@ -58,17 +90,78 @@ const hasWrongCodes = computed(() => {
   return (challengeStore.today?.wrong ?? 0) > 0
 })
 
+const isTrulyCompleted = computed(() => {
+  return challengeStore.isCompleted && !hasWrongCodes.value
+})
+
+const isPendingReview = computed(() => {
+  return challengeStore.isCompleted && hasWrongCodes.value
+})
+
+const batchStatusTone = computed(() => {
+  if (isTrulyCompleted.value) return 'success'
+  if (isPendingReview.value) return 'pending'
+  return 'in_progress'
+})
+
+const batchStatusLabel = computed(() => {
+  if (isTrulyCompleted.value) return t('transactions.statusDone')
+  if (isPendingReview.value) return t('transactions.statusNeedsReview')
+  return t('transactions.statusWorking')
+})
+
 const isResubmitting = computed(() =>
   Object.values(editingAnswers).some((item) => item.loading),
 )
 
-const isSubmitBusy = computed(() => isUploading.value || isResubmitting.value)
+const isSubmitBusy = computed(() => isResubmitting.value)
 
-const submitBusyLabel = computed(() =>
-  isUploading.value
-    ? t('transactions.uploadingDesktop')
-    : t('transactions.resubmitting'),
-)
+const submitBusyLabel = computed(() => t('transactions.resubmitting'))
+
+const totalReceivedAmount = computed(() => {
+  const answers = challengeStore.todayResult?.answers ?? []
+  return answers.reduce((sum, answer) => {
+    if (!answer.isCorrect) return sum
+    return sum + (answer.orderPreview?.amount ?? 0)
+  }, 0)
+})
+
+const uploadedListDescription = computed(() => {
+  const base = t('transactions.uploadedListDescription', {
+    correct: challengeStore.today?.correct ?? 0,
+    wrong: challengeStore.today?.wrong ?? 0,
+  })
+  if (totalReceivedAmount.value > 0) {
+    return `${base} · ${t('transactions.shiftTotal', { amount: formatYen(totalReceivedAmount.value) })}`
+  }
+  return base
+})
+
+function formatChallengeDate(dateStr?: string) {
+  if (!dateStr) return ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)
+  if (!match) return dateStr
+  const [, year, month, day] = match
+  return locale.value === 'vi' ? `${day}/${month}/${year}` : `${year}/${month}/${day}`
+}
+
+const filteredAnswers = computed(() => {
+  const answers = (challengeStore.todayResult?.answers ?? []).slice().reverse()
+  const query = listSearch.value.trim().toLowerCase()
+
+  return answers.filter((answer) => {
+    if (listFilter.value === 'correct' && !answer.isCorrect) return false
+    if (listFilter.value === 'wrong' && answer.isCorrect) return false
+    if (!query) return true
+
+    return (
+      answer.inputCode.toLowerCase().includes(query)
+      || (answer.orderPreview?.orderCode?.toLowerCase().includes(query) ?? false)
+      || (answer.orderPreview?.customerName?.toLowerCase().includes(query) ?? false)
+      || (answer.orderPreview?.productName?.toLowerCase().includes(query) ?? false)
+    )
+  })
+})
 
 async function loadChallenge() {
   try {
@@ -78,40 +171,124 @@ async function loadChallenge() {
   }
 }
 
+async function switchBatchType(batchType: 'daily' | 'supplement') {
+  codeInput.value = ''
+  lastSubmitFeedback.value = null
+  listFilter.value = 'all'
+  listSearch.value = ''
+  try {
+    await challengeStore.setBatchType(batchType)
+  } catch {
+    showChallengeLoadFailed()
+  }
+}
+
 onMounted(() => {
   void loadChallenge()
 })
 
+function toggleSound() {
+  soundEnabled.value = !soundEnabled.value
+  try {
+    localStorage.setItem('rkkcs_sound_enabled', String(soundEnabled.value))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function playFeedbackSound(isCorrect: boolean) {
+  if (!soundEnabled.value || typeof window === 'undefined') return
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+
+    if (isCorrect) {
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(880, now)
+      osc.frequency.setValueAtTime(1174.66, now + 0.06)
+      gain.gain.setValueAtTime(0.08, now)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16)
+      osc.start(now)
+      osc.stop(now + 0.16)
+    } else {
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(280, now)
+      osc.frequency.setValueAtTime(210, now + 0.08)
+      gain.gain.setValueAtTime(0.1, now)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2)
+      osc.start(now)
+      osc.stop(now + 0.2)
+    }
+
+    osc.onended = () => {
+      void ctx.close()
+    }
+  } catch {
+    // Ignore audio errors when blocked by browser autoplay policy
+  }
+}
+
+function markRecentCode(code: string) {
+  recentHighlightedCode.value = code.toUpperCase()
+  if (recentHighlightTimer) clearTimeout(recentHighlightTimer)
+  recentHighlightTimer = setTimeout(() => {
+    recentHighlightedCode.value = null
+  }, 2200)
+}
+
+function triggerHaptic(isCorrect: boolean) {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(isCorrect ? 30 : [40, 40, 40])
+  }
+}
+
 async function handleUpload() {
-  if (
-    !parsedCodes.value.length
-    || challengeStore.isCompleted
-    || isUploading.value
-  ) {
+  const code = normalizedCode.value
+  if (!code || hasInvalidChars.value || challengeStore.isCompleted || isUploading.value) {
     return
   }
 
   isUploading.value = true
 
   try {
-    for (const code of parsedCodes.value) {
-      if (challengeStore.isCompleted) break
+    const result = await challengeStore.submitCode(code)
+    const message = result.isCorrect
+      ? receivedMessage(code)
+      : t('transactions.lastSubmittedWrong', { code })
 
-      const result = await challengeStore.submitCode(code)
-      showSubmitResult(result.isCorrect, receivedMessage(code))
+    triggerHaptic(result.isCorrect)
+    playFeedbackSound(result.isCorrect)
+    markRecentCode(code)
+    lastSubmitFeedback.value = { isCorrect: result.isCorrect, code, message }
+    showSubmitResult(result.isCorrect, receivedMessage(code))
+    codeInput.value = ''
 
-      if (result.completed) {
-        showCompletedDialog.value = true
-        break
-      }
+    if (result.completed && result.wrong === 0) {
+      showCompletedDialog.value = true
     }
-
-    codesInput.value = ''
   } catch (error) {
+    triggerHaptic(false)
+    playFeedbackSound(false)
     showSubmitFailed(getErrorMessage(error))
   } finally {
     isUploading.value = false
+    if (!challengeStore.isCompleted) {
+      await nextTick()
+      codeInputRef.value?.focus()
+    }
   }
+}
+
+function clearCodeInput() {
+  codeInput.value = ''
+  codeInputRef.value?.focus()
 }
 
 function startEditAnswer(order: number, currentCode: string) {
@@ -134,6 +311,9 @@ async function handleResubmitFromList(order: number) {
 
     if (result.isCorrect) {
       delete editingAnswers[order]
+      if (result.completed && result.wrong === 0) {
+        showCompletedDialog.value = true
+      }
     } else {
       edit.loading = false
       // Keep editing state so user can try again
@@ -166,9 +346,18 @@ function receivedMessage(code: string) {
   return t('transactions.receivedToastPlain')
 }
 
-async function navigateToOrder(code: string) {
+async function navigateToOrder(code: string, orderId?: string) {
   if (navigatingCode.value) return
   navigatingCode.value = code
+
+  if (orderId) {
+    try {
+      await router.push({ name: 'order-detail', params: { id: orderId } })
+      return
+    } finally {
+      navigatingCode.value = null
+    }
+  }
 
   const maxRetries = 3
   const delayMs = 1000
@@ -192,6 +381,33 @@ async function navigateToOrder(code: string) {
 
 <template>
   <div class="relative space-y-5">
+    <div class="inline-flex w-full rounded-xl border bg-muted/40 p-1 sm:w-auto">
+      <button
+        type="button"
+        :class="[
+          'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors sm:flex-none',
+          challengeStore.activeBatchType === 'daily'
+            ? 'bg-background text-foreground shadow-xs'
+            : 'text-muted-foreground hover:text-foreground',
+        ]"
+        @click="switchBatchType('daily')"
+      >
+        {{ t('transactions.tabDaily') }}
+      </button>
+      <button
+        type="button"
+        :class="[
+          'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors sm:flex-none',
+          challengeStore.activeBatchType === 'supplement'
+            ? 'bg-background text-sky-700 shadow-xs'
+            : 'text-muted-foreground hover:text-foreground',
+        ]"
+        @click="switchBatchType('supplement')"
+      >
+        {{ t('transactions.tabSupplement') }}
+      </button>
+    </div>
+
     <Teleport to="body">
       <div
         v-if="isSubmitBusy"
@@ -219,18 +435,68 @@ async function navigateToOrder(code: string) {
       </Button>
     </div>
 
-    <template v-else-if="challengeStore.today">
+    <div
+      v-else-if="challengeStore.supplementNotReady"
+      class="rounded-xl border border-dashed bg-card p-10 text-center"
+    >
+      <p class="font-medium">{{ t('transactions.supplementNotReadyTitle') }}</p>
+      <Button variant="outline" class="mt-4 gap-1.5" @click="loadChallenge">
+        <RefreshCw class="size-4" />
+        {{ t('transactions.reloadBatch') }}
+      </Button>
+    </div>
+
+    <div
+      v-else-if="challengeStore.today"
+      class="space-y-5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0"
+    >
+      <div class="space-y-5 lg:sticky lg:top-6 lg:col-span-5">
+      <!-- Mobile compact progress header so the code input stays near the top -->
+      <div class="rounded-2xl border bg-card p-3.5 shadow-xs sm:hidden">
+        <div class="flex items-center justify-between gap-2">
+          <StatusBadge
+            :status="batchStatusTone"
+            :label="batchStatusLabel"
+          />
+          <span class="text-xs font-medium text-muted-foreground">
+            {{ formatChallengeDate(challengeStore.today.date) }}
+          </span>
+        </div>
+        <div class="mt-2.5 flex items-center justify-between text-xs">
+          <span class="font-medium text-foreground">
+            {{
+              isPendingReview
+                ? t('transactions.compactProgressReview', {
+                  correct: challengeStore.today.correct,
+                  total: challengeStore.today.totalCodes,
+                  wrong: challengeStore.today.wrong,
+                })
+                : t('transactions.compactProgress', {
+                  correct: challengeStore.today.correct,
+                  total: challengeStore.today.totalCodes,
+                  remaining,
+                })
+            }}
+          </span>
+          <span class="font-semibold tabular-nums text-sky-700">
+            {{ challengeStore.progressPercent }}%
+          </span>
+        </div>
+        <ProgressBar class="mt-1.5" :percent="challengeStore.progressPercent" />
+      </div>
+
       <SectionCard
+        class="hidden sm:block"
         :title="t('transactions.todayTitle')"
         :description="t('transactions.batchDescription')"
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <StatusBadge
-            :status="challengeStore.isCompleted ? 'success' : 'in_progress'"
-            :label="challengeStore.isCompleted ? t('transactions.statusDone') : t('transactions.statusWorking')"
+            :status="batchStatusTone"
+            :label="batchStatusLabel"
           />
           <p class="text-base text-muted-foreground">
-            {{ challengeStore.today.date }}
+            {{ formatChallengeDate(challengeStore.today.date) }}
           </p>
         </div>
 
@@ -275,38 +541,133 @@ async function navigateToOrder(code: string) {
         :title="t('transactions.inputTitle')"
         :description="t('transactions.inputDescription')"
       >
-        <div class="flex flex-row items-stretch gap-2 sm:flex-col sm:gap-4">
-          <textarea
-            v-model="codesInput"
-            rows="2"
-            :placeholder="t('transactions.codePlaceholder')"
-            :disabled="isUploading"
-            class="min-h-16 min-w-0 flex-1 rounded-xl border-2 border-sky-300 bg-sky-50/60 px-3 py-3 font-mono text-lg uppercase tracking-wide shadow-sm outline-none transition-colors focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/20 disabled:cursor-not-allowed disabled:border-input disabled:bg-muted disabled:opacity-60 sm:w-full"
-          />
+        <form class="space-y-2.5" @submit.prevent="handleUpload">
+          <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div class="relative flex-1">
+              <Hash
+                class="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-sky-500/80"
+              />
+              <input
+                ref="codeInputRef"
+                v-model="codeInput"
+                type="text"
+                inputmode="text"
+                autocapitalize="characters"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                enterkeyhint="send"
+                :placeholder="t('transactions.codePlaceholder')"
+                :disabled="isUploading"
+                :class="[
+                  'h-12 w-full rounded-xl border-2 bg-sky-50/50 pr-10 pl-10 font-mono text-lg font-semibold uppercase tracking-[0.2em] shadow-xs outline-none transition-all placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground/70 focus-visible:bg-background focus-visible:ring-3 disabled:cursor-not-allowed disabled:border-input disabled:bg-muted disabled:opacity-60',
+                  hasInvalidChars
+                    ? 'border-rose-400 bg-rose-50/40 focus-visible:border-rose-500 focus-visible:ring-rose-500/20'
+                    : isDuplicateCode || duplicateWrongAnswer
+                      ? 'border-amber-400 focus-visible:border-amber-500 focus-visible:ring-amber-500/20'
+                      : 'border-sky-300 focus-visible:border-sky-500 focus-visible:ring-sky-500/20',
+                ]"
+              >
+              <button
+                v-if="codeInput && !isUploading"
+                type="button"
+                :aria-label="t('transactions.clearCode')"
+                :title="t('transactions.clearCode')"
+                class="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                @mousedown.prevent
+                @click="clearCodeInput"
+              >
+                <X class="size-4" />
+              </button>
+            </div>
 
-          <Button
-            class="h-14 shrink-0 gap-1.5 self-center px-4 text-base sm:min-w-44 sm:self-end"
-            :disabled="!parsedCodes.length || isUploading"
-            @click="handleUpload"
-          >
-            <Loader2 v-if="isUploading" class="size-4 animate-spin" />
-            <Upload v-else class="size-4" />
-            <span class="sm:hidden">
-              {{ isUploading ? t('transactions.sendingMobile') : t('transactions.sendCodeMobile', { count: parsedCodes.length }) }}
-            </span>
-            <span class="hidden sm:inline">
-              {{
-                isUploading
-                  ? t('transactions.uploadingDesktop')
-                  : t('transactions.uploadCodeDesktop', { count: parsedCodes.length })
-              }}
-            </span>
-          </Button>
-        </div>
+            <Button
+              type="submit"
+              class="h-12 w-full shrink-0 gap-2 px-6 text-base font-medium shadow-xs sm:w-auto sm:min-w-40"
+              :disabled="!normalizedCode || hasInvalidChars || isUploading"
+              @mousedown.prevent
+            >
+              <Loader2 v-if="isUploading" class="size-4 animate-spin" />
+              <Upload v-else class="size-4" />
+              <span>
+                {{
+                  isUploading
+                    ? t('transactions.uploadingDesktop')
+                    : t('transactions.uploadCodeDesktop')
+                }}
+              </span>
+            </Button>
+          </div>
+
+          <div class="flex min-h-6 flex-wrap items-center justify-between gap-2 px-0.5 text-xs">
+            <p
+              v-if="hasInvalidChars"
+              class="flex items-center gap-1.5 font-medium text-rose-600"
+            >
+              <XCircle class="size-3.5 shrink-0" />
+              <span>{{ t('transactions.invalidCharsHint') }}</span>
+            </p>
+            <p
+              v-else-if="isDuplicateCode"
+              class="flex items-center gap-1.5 font-medium text-amber-600"
+            >
+              <AlertTriangle class="size-3.5 shrink-0" />
+              <span>{{ t('transactions.duplicateCodeHint') }}</span>
+            </p>
+            <p
+              v-else-if="duplicateWrongAnswer"
+              class="flex items-center gap-1.5 font-medium text-amber-600"
+            >
+              <AlertTriangle class="size-3.5 shrink-0" />
+              <span>{{ t('transactions.duplicateWrongHint', { order: duplicateWrongAnswer.order }) }}</span>
+            </p>
+            <div
+              v-else-if="lastSubmitFeedback"
+              :class="[
+                'inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium',
+                lastSubmitFeedback.isCorrect
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-rose-50 text-rose-700',
+              ]"
+            >
+              <CheckCircle2 v-if="lastSubmitFeedback.isCorrect" class="size-3.5 shrink-0" />
+              <XCircle v-else class="size-3.5 shrink-0" />
+              <span class="truncate">{{ lastSubmitFeedback.message }}</span>
+            </div>
+            <p
+              v-else
+              class="hidden items-center gap-1.5 text-muted-foreground sm:inline-flex"
+            >
+              <CornerDownLeft class="size-3.5" />
+              <span>{{ t('transactions.enterHint') }}</span>
+            </p>
+
+            <div class="ml-auto flex items-center gap-3">
+              <span
+                v-if="normalizedCode"
+                class="font-mono text-[11px] tabular-nums text-muted-foreground"
+              >
+                {{ t('transactions.charCount', { count: normalizedCode.length }) }}
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                :aria-label="soundEnabled ? t('transactions.soundOn') : t('transactions.soundOff')"
+                :title="soundEnabled ? t('transactions.soundOn') : t('transactions.soundOff')"
+                @mousedown.prevent
+                @click="toggleSound"
+              >
+                <Volume2 v-if="soundEnabled" class="size-3.5 text-sky-600" />
+                <VolumeX v-else class="size-3.5" />
+                <span class="hidden sm:inline">{{ soundEnabled ? t('transactions.soundOn') : t('transactions.soundOff') }}</span>
+              </button>
+            </div>
+          </div>
+        </form>
       </SectionCard>
 
       <p
-        v-else
+        v-else-if="isTrulyCompleted"
         class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center text-sm font-medium text-emerald-700"
       >
         {{ labels.completedBanner }}
@@ -321,10 +682,12 @@ async function navigateToOrder(code: string) {
           {{ t('transactions.wrongCodesWarning') }}
         </p>
       </div>
+      </div>
 
+      <div class="lg:col-span-7">
       <SectionCard
         :title="t('transactions.uploadedListTitle')"
-        :description="t('transactions.uploadedListDescription', { correct: challengeStore.today.correct, wrong: challengeStore.today.wrong })"
+        :description="uploadedListDescription"
       >
         <PageLoading
           v-if="challengeStore.isLoadingResult"
@@ -339,17 +702,82 @@ async function navigateToOrder(code: string) {
           {{ t('transactions.noUploaded') }}
         </div>
 
-        <div v-else class="space-y-2">
+        <div v-else class="space-y-3">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div class="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+              <button
+                type="button"
+                :class="[
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  listFilter === 'all' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                ]"
+                @click="listFilter = 'all'"
+              >
+                {{ t('transactions.filterAll') }} ({{ challengeStore.todayResult!.answers.length }})
+              </button>
+              <button
+                type="button"
+                :class="[
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  listFilter === 'correct' ? 'bg-background text-emerald-700 shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                ]"
+                @click="listFilter = 'correct'"
+              >
+                {{ t('transactions.filterReceived') }} ({{ challengeStore.today.correct }})
+              </button>
+              <button
+                v-if="challengeStore.today.wrong > 0"
+                type="button"
+                :class="[
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  listFilter === 'wrong' ? 'bg-background text-rose-700 shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                ]"
+                @click="listFilter = 'wrong'"
+              >
+                {{ t('transactions.filterInvalid') }} ({{ challengeStore.today.wrong }})
+              </button>
+            </div>
+
+            <div class="relative sm:w-56">
+              <Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                v-model="listSearch"
+                type="text"
+                :placeholder="t('transactions.searchPlaceholder')"
+                class="h-8 w-full rounded-lg border bg-background pr-7 pl-8 text-xs outline-none transition-colors focus-visible:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-400/20"
+              >
+              <button
+                v-if="listSearch"
+                type="button"
+                class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                @click="listSearch = ''"
+              >
+                <X class="size-3.5" />
+              </button>
+            </div>
+          </div>
+
           <div
-            v-for="answer in challengeStore.todayResult!.answers"
+            v-if="!filteredAnswers.length"
+            class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
+          >
+            {{ t('transactions.noFilterMatches') }}
+          </div>
+
+          <div v-else class="space-y-2">
+          <div
+            v-for="answer in filteredAnswers"
             :key="`${answer.order}-${answer.inputCode}`"
             :class="[
-              'rounded-xl border px-4 py-3 transition-colors',
+              'rounded-xl border px-4 py-3 transition-all',
+              recentHighlightedCode === answer.inputCode.toUpperCase()
+                ? 'ring-2 ring-sky-400/60 bg-sky-50/70'
+                : '',
               answer.isCorrect
-                ? 'cursor-pointer border-transparent hover:border-sky-300 hover:bg-sky-50/60'
+                ? 'cursor-pointer border-border/60 hover:border-sky-300 hover:bg-sky-50/60'
                 : 'border-rose-200 bg-rose-50/50',
             ]"
-            @click="answer.isCorrect && navigateToOrder(answer.inputCode)"
+            @click="answer.isCorrect && navigateToOrder(answer.inputCode, answer.orderPreview?.orderId)"
           >
             <!-- Correct answer or non-editing wrong answer -->
             <div
@@ -369,39 +797,57 @@ async function navigateToOrder(code: string) {
                 {{ answer.order }}
               </div>
               <div class="min-w-0 flex-1">
-                <div class="flex items-start justify-between gap-2">
-                  <p class="text-lg font-semibold leading-snug">
+                <div class="flex items-baseline justify-between gap-2">
+                  <p class="truncate text-base font-semibold leading-snug sm:text-lg">
                     <span class="mr-1.5 tabular-nums text-sky-700">{{ answer.order }}.</span>{{ answer.orderPreview?.customerName || t('transactions.received') }}
                   </p>
-                  <p v-if="answer.orderPreview?.amount != null" class="shrink-0 text-lg font-bold">
+                  <p v-if="answer.orderPreview?.amount != null" class="shrink-0 text-base font-bold tabular-nums sm:text-lg">
                     {{ formatYen(answer.orderPreview.amount) }}
                   </p>
                 </div>
-                <p v-if="answer.orderPreview?.productName" class="text-base">
-                  {{ answer.orderPreview.productName }}
-                  <span v-if="answer.orderPreview.extraItems" class="text-muted-foreground">
-                    {{ t('transactions.extraItems', { count: answer.orderPreview.extraItems }) }}
+                <div class="mt-0.5 flex items-center justify-between gap-2">
+                  <div v-if="answer.orderPreview?.productName" class="flex min-w-0 items-center gap-1.5 text-sm sm:text-base">
+                    <span class="truncate">{{ answer.orderPreview.productName }}</span>
+                    <span
+                      v-if="answer.orderPreview.extraItems"
+                      class="inline-flex shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
+                    >
+                      +{{ answer.orderPreview.extraItems }}
+                    </span>
+                  </div>
+                  <span v-else />
+                  <span v-if="answer.orderPreview?.amount != null" class="shrink-0 text-[11px] text-muted-foreground">
+                    {{ t('transactions.taxIncluded') }}
                   </span>
-                </p>
-                <p
-                  v-if="answer.orderPreview?.amount != null"
-                  class="text-sm text-muted-foreground"
-                >
-                  {{ t('transactions.taxIncluded') }}
-                </p>
+                </div>
                 <p
                   v-if="answer.orderPreview?.deliveryAddress"
-                  class="mt-1 text-sm leading-snug text-muted-foreground"
+                  class="mt-1 line-clamp-1 text-xs leading-snug text-muted-foreground sm:text-sm"
                 >
                   {{ answer.orderPreview.deliveryAddress }}
                 </p>
-                <p class="mt-1 text-sm text-muted-foreground">
-                  <span v-if="answer.orderPreview?.carrier && !/^rkk csj express$/i.test(answer.orderPreview.carrier)">{{ answer.orderPreview.carrier }} · </span>
-                  {{ formatDisplayTime(answer.submittedAt) }}
-                </p>
-                <p class="mt-1 font-mono text-xs tracking-widest text-muted-foreground">
-                  {{ answer.inputCode }}
-                </p>
+                <div class="mt-1 flex items-center justify-between gap-2">
+                  <p class="truncate text-xs text-muted-foreground sm:text-sm">
+                    <span v-if="answer.orderPreview?.carrier && !/^rkk csj express$/i.test(answer.orderPreview.carrier)">{{ answer.orderPreview.carrier }} · </span>
+                    {{ formatDisplayTime(answer.submittedAt) }}
+                  </p>
+                  <StatusBadge
+                    v-if="answer.orderPreview?.status"
+                    class="shrink-0"
+                    :status="answer.orderPreview.status"
+                  />
+                </div>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <span class="inline-flex items-center rounded-md border bg-muted/60 px-2 py-0.5 font-mono text-xs font-semibold tracking-widest text-foreground">
+                    {{ answer.inputCode }}
+                  </span>
+                  <span
+                    v-if="answer.orderPreview?.orderCode"
+                    class="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs text-slate-600"
+                  >
+                    {{ answer.orderPreview.orderCode }}
+                  </span>
+                </div>
               </div>
               <Loader2
                 v-if="navigatingCode === answer.inputCode"
@@ -467,8 +913,10 @@ async function navigateToOrder(code: string) {
             </div>
           </div>
         </div>
+        </div>
       </SectionCard>
-    </template>
+      </div>
+    </div>
   </div>
 
   <Dialog v-model:open="showCompletedDialog">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Search } from 'lucide-vue-next'
+import { Search, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { showRequestFailed } from '@/common'
 import OrderListItem from '@/components/shared/OrderListItem.vue'
@@ -14,6 +14,21 @@ const { t } = useI18n()
 const ordersStore = useOrdersStore()
 const search = ref('')
 const activeTab = ref<'all' | OrderStatus>('all')
+
+const tabCounts = computed(() => {
+  const counts = {
+    all: ordersStore.items.length,
+    confirmed: 0,
+    shipping: 0,
+    delivered: 0,
+  }
+  for (const order of ordersStore.items) {
+    if (order.status === 'confirmed') counts.confirmed++
+    else if (order.status === 'shipping') counts.shipping++
+    else if (order.status === 'delivered') counts.delivered++
+  }
+  return counts
+})
 
 const filteredOrders = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -52,16 +67,24 @@ onMounted(async () => {
       <Input
         v-model="search"
         :placeholder="t('orders.searchPlaceholder')"
-        class="h-11 pl-10"
+        class="h-11 pl-10 pr-10"
       />
+      <button
+        v-if="search"
+        type="button"
+        class="absolute right-2.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        @click="search = ''"
+      >
+        <X class="size-4" />
+      </button>
     </div>
 
     <Tabs v-model="activeTab" class="space-y-4">
       <TabsList class="grid w-full grid-cols-4">
-        <TabsTrigger value="all">{{ t('orders.tabAll') }}</TabsTrigger>
-        <TabsTrigger value="confirmed">{{ t('orders.tabConfirmed') }}</TabsTrigger>
-        <TabsTrigger value="shipping">{{ t('orders.tabShipping') }}</TabsTrigger>
-        <TabsTrigger value="delivered">{{ t('orders.tabDelivered') }}</TabsTrigger>
+        <TabsTrigger value="all">{{ t('orders.tabAll') }} ({{ tabCounts.all }})</TabsTrigger>
+        <TabsTrigger value="confirmed">{{ t('orders.tabConfirmed') }} ({{ tabCounts.confirmed }})</TabsTrigger>
+        <TabsTrigger value="shipping">{{ t('orders.tabShipping') }} ({{ tabCounts.shipping }})</TabsTrigger>
+        <TabsTrigger value="delivered">{{ t('orders.tabDelivered') }} ({{ tabCounts.delivered }})</TabsTrigger>
       </TabsList>
     </Tabs>
 

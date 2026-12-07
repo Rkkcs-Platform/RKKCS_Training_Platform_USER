@@ -25,6 +25,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
+import type { ChallengeBatchType } from '@/types/challenge'
 import { useHistoryStore } from '@/stores/history'
 
 const { t } = useI18n()
@@ -38,9 +39,12 @@ onMounted(async () => {
   }
 })
 
-async function handleSelectDate(date: string) {
+async function handleSelectDate(
+  date: string,
+  batchType: ChallengeBatchType = 'daily',
+) {
   try {
-    await historyStore.selectDate(date)
+    await historyStore.selectDate(date, batchType)
   } catch {
     showHistoryDetailFailed()
   }
@@ -74,20 +78,33 @@ async function handleSelectDate(date: string) {
         <div class="space-y-3 md:hidden">
           <button
             v-for="item in historyStore.items"
-            :key="item.date"
+            :key="`${item.date}-${item.batchType ?? 'daily'}`"
             type="button"
             :class="
               cn(
                 'w-full rounded-xl border p-4 text-left transition',
                 historyStore.selectedDate === item.date
+                  && historyStore.selectedBatchType === (item.batchType ?? 'daily')
                   ? 'border-primary bg-primary/5'
                   : 'hover:bg-muted/50',
               )
             "
-            @click="handleSelectDate(item.date)"
+            @click="handleSelectDate(item.date, item.batchType ?? 'daily')"
           >
             <div class="flex items-center justify-between gap-2">
-              <p class="font-semibold">{{ formatDisplayDate(item.date) }}</p>
+              <div class="flex items-center gap-2">
+                <p class="font-semibold">{{ formatDisplayDate(item.date) }}</p>
+                <Badge
+                  variant="outline"
+                  :class="
+                    item.batchType === 'supplement'
+                      ? 'border-sky-200 bg-sky-50 text-sky-700'
+                      : ''
+                  "
+                >
+                  {{ item.batchType === 'supplement' ? t('history.batchSupplement') : t('history.batchDaily') }}
+                </Badge>
+              </div>
               <Badge :variant="item.status === 'completed' ? 'default' : 'secondary'">
                 {{ item.status === 'completed' ? t('history.completed') : t('history.processing') }}
               </Badge>
@@ -112,17 +129,31 @@ async function handleSelectDate(date: string) {
             <TableBody>
               <TableRow
                 v-for="item in historyStore.items"
-                :key="item.date"
+                :key="`${item.date}-${item.batchType ?? 'daily'}`"
                 :class="
                   cn(
                     'cursor-pointer',
-                    historyStore.selectedDate === item.date && 'bg-muted/50',
+                    historyStore.selectedDate === item.date
+                      && historyStore.selectedBatchType === (item.batchType ?? 'daily')
+                      && 'bg-muted/50',
                   )
                 "
-                @click="handleSelectDate(item.date)"
+                @click="handleSelectDate(item.date, item.batchType ?? 'daily')"
               >
                 <TableCell class="font-medium">
-                  {{ formatDisplayDate(item.date) }}
+                  <div class="flex items-center gap-2">
+                    <span>{{ formatDisplayDate(item.date) }}</span>
+                    <Badge
+                      variant="outline"
+                      :class="
+                        item.batchType === 'supplement'
+                          ? 'border-sky-200 bg-sky-50 text-sky-700'
+                          : ''
+                      "
+                    >
+                      {{ item.batchType === 'supplement' ? t('history.batchSupplement') : t('history.batchDaily') }}
+                    </Badge>
+                  </div>
                 </TableCell>
                 <TableCell>{{ item.correct }}</TableCell>
                 <TableCell>{{ item.wrong }}</TableCell>
@@ -142,9 +173,21 @@ async function handleSelectDate(date: string) {
 
     <Card v-if="historyStore.selectedDate">
       <CardHeader>
-        <CardTitle>
-          {{ t('history.detailTitle', { date: formatDisplayDate(historyStore.selectedDate) }) }}
-        </CardTitle>
+        <div class="flex flex-wrap items-center gap-2">
+          <CardTitle>
+            {{ t('history.detailTitle', { date: formatDisplayDate(historyStore.selectedDate) }) }}
+          </CardTitle>
+          <Badge
+            variant="outline"
+            :class="
+              historyStore.selectedBatchType === 'supplement'
+                ? 'border-sky-200 bg-sky-50 text-sky-700'
+                : ''
+            "
+          >
+            {{ historyStore.selectedBatchType === 'supplement' ? t('history.batchSupplement') : t('history.batchDaily') }}
+          </Badge>
+        </div>
         <CardDescription v-if="historyStore.detail">
           {{ t('history.detailDescription', { submitted: historyStore.detail.submitted, correct: historyStore.detail.correct, wrong: historyStore.detail.wrong }) }}
         </CardDescription>

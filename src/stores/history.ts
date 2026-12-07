@@ -4,6 +4,7 @@ import {
   fetchSubmissionByDate,
   fetchSubmissionHistory,
 } from '@/services/submission.service'
+import type { ChallengeBatchType } from '@/types/challenge'
 import type {
   SubmissionDetail,
   SubmissionHistoryItem,
@@ -12,6 +13,7 @@ import type {
 export const useHistoryStore = defineStore('history', () => {
   const items = ref<SubmissionHistoryItem[]>([])
   const selectedDate = ref<string | null>(null)
+  const selectedBatchType = ref<ChallengeBatchType>('daily')
   const detail = ref<SubmissionDetail | null>(null)
   const isLoadingList = ref(false)
   const isLoadingDetail = ref(false)
@@ -26,12 +28,16 @@ export const useHistoryStore = defineStore('history', () => {
     }
   }
 
-  async function selectDate(date: string) {
+  async function selectDate(
+    date: string,
+    batchType: ChallengeBatchType = 'daily',
+  ) {
     selectedDate.value = date
+    selectedBatchType.value = batchType
     isLoadingDetail.value = true
 
     try {
-      detail.value = await fetchSubmissionByDate(date)
+      detail.value = await fetchSubmissionByDate(date, batchType)
     } finally {
       isLoadingDetail.value = false
     }
@@ -39,12 +45,14 @@ export const useHistoryStore = defineStore('history', () => {
 
   function clearSelection() {
     selectedDate.value = null
+    selectedBatchType.value = 'daily'
     detail.value = null
   }
 
   return {
     items,
     selectedDate,
+    selectedBatchType,
     detail,
     isLoadingList,
     isLoadingDetail,

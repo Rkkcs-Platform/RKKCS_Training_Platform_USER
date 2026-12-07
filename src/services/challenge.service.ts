@@ -1,15 +1,27 @@
-import type { SubmitCodeResponse, TodayChallenge } from '@/types/challenge'
+import type {
+  ChallengeBatchType,
+  SubmitCodeResponse,
+  TodayChallenge,
+} from '@/types/challenge'
 import type { SubmissionDetail } from '@/types/submission'
 import type { UserStatistics } from '@/types/statistics'
 import { api } from './api'
 
-export async function fetchTodayChallenge() {
-  const { data } = await api.get<TodayChallenge>('/batches/today')
+export async function fetchTodayChallenge(
+  batchType: ChallengeBatchType = 'daily',
+) {
+  const { data } = await api.get<TodayChallenge>('/batches/today', {
+    params: { batchType },
+  })
   return data
 }
 
-export async function fetchTodayResult() {
-  const { data } = await api.get<SubmissionDetail>('/batches/today/result')
+export async function fetchTodayResult(
+  batchType: ChallengeBatchType = 'daily',
+) {
+  const { data } = await api.get<SubmissionDetail>('/batches/today/result', {
+    params: { batchType },
+  })
   return data
 }
 
@@ -18,18 +30,25 @@ export async function fetchUserStatistics() {
   return data
 }
 
-export async function submitCodeRequest(code: string) {
+export async function submitCodeRequest(
+  code: string,
+  batchType: ChallengeBatchType = 'daily',
+) {
   const { data } = await api.post<SubmitCodeResponse>(
     '/batches/upload-code',
-    { code },
+    { code, batchType },
   )
   return data
 }
 
-export async function resubmitCodeRequest(order: number, code: string) {
+export async function resubmitCodeRequest(
+  order: number,
+  code: string,
+  batchType: ChallengeBatchType = 'daily',
+) {
   const { data } = await api.patch<SubmitCodeResponse>(
     '/batches/resubmit-code',
-    { order, code },
+    { order, code, batchType },
   )
   return data
 }
