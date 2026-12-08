@@ -146,7 +146,7 @@ function formatChallengeDate(dateStr?: string) {
 }
 
 const filteredAnswers = computed(() => {
-  const answers = (challengeStore.todayResult?.answers ?? []).slice().reverse()
+  const answers = challengeStore.todayResult?.answers ?? []
   const query = listSearch.value.trim().toLowerCase()
 
   return answers.filter((answer) => {
@@ -451,42 +451,7 @@ async function navigateToOrder(code: string, orderId?: string) {
       class="space-y-5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:space-y-0"
     >
       <div class="space-y-5 lg:sticky lg:top-6 lg:col-span-5">
-      <!-- Mobile compact progress header so the code input stays near the top -->
-      <div class="rounded-2xl border bg-card p-3.5 shadow-xs sm:hidden">
-        <div class="flex items-center justify-between gap-2">
-          <StatusBadge
-            :status="batchStatusTone"
-            :label="batchStatusLabel"
-          />
-          <span class="text-xs font-medium text-muted-foreground">
-            {{ formatChallengeDate(challengeStore.today.date) }}
-          </span>
-        </div>
-        <div class="mt-2.5 flex items-center justify-between text-xs">
-          <span class="font-medium text-foreground">
-            {{
-              isPendingReview
-                ? t('transactions.compactProgressReview', {
-                  correct: challengeStore.today.correct,
-                  total: challengeStore.today.totalCodes,
-                  wrong: challengeStore.today.wrong,
-                })
-                : t('transactions.compactProgress', {
-                  correct: challengeStore.today.correct,
-                  total: challengeStore.today.totalCodes,
-                  remaining,
-                })
-            }}
-          </span>
-          <span class="font-semibold tabular-nums text-sky-700">
-            {{ challengeStore.progressPercent }}%
-          </span>
-        </div>
-        <ProgressBar class="mt-1.5" :percent="challengeStore.progressPercent" />
-      </div>
-
       <SectionCard
-        class="hidden sm:block"
         :title="t('transactions.todayTitle')"
         :description="t('transactions.batchDescription')"
       >
