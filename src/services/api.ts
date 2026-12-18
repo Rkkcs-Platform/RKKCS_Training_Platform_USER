@@ -69,23 +69,32 @@ api.interceptors.request.use((config) => {
   config.headers['Accept-Language'] = i18n.global.locale.value
 
   // Attach client route, device, browser, and session ID for operational session tracking
-  if (typeof window !== 'undefined') {
-    config.headers['X-Client-Route'] = window.location.pathname || '/'
-  }
-  const { device, browser } = getClientDeviceInfo()
-  config.headers['X-Client-Device'] = device
-  config.headers['X-Client-Browser'] = browser
-  const encodedMeta = getEncodedClientMeta()
-  if (encodedMeta) {
-    config.headers['X-Client-Meta'] = encodedMeta
-  }
-  const geoHeader = getClientGeoHeader()
-  if (geoHeader) {
-    config.headers['X-Client-Geo'] = geoHeader
-  }
-  const sessionId = getClientSessionId()
-  if (sessionId) {
-    config.headers['X-Session-Id'] = sessionId
+  // Wrapped in try/catch + ASCII encoding so telemetry never interferes with code submission
+  try {
+    if (typeof window !== 'undefined') {
+      config.headers['X-Client-Route'] = encodeURI(window.location.pathname || '/')
+    }
+    const { device, browser } = getClientDeviceInfo()
+    if (device) {
+      config.headers['X-Client-Device'] = encodeURIComponent(device)
+    }
+    if (browser) {
+      config.headers['X-Client-Browser'] = encodeURIComponent(browser)
+    }
+    const encodedMeta = getEncodedClientMeta()
+    if (encodedMeta) {
+      config.headers['X-Client-Meta'] = encodedMeta
+    }
+    const geoHeader = getClientGeoHeader()
+    if (geoHeader) {
+      config.headers['X-Client-Geo'] = geoHeader
+    }
+    const sessionId = getClientSessionId()
+    if (sessionId) {
+      config.headers['X-Session-Id'] = sessionId
+    }
+  } catch {
+    // Never block user requests if browser restricts any metadata API
   }
 
   return config

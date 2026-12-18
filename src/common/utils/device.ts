@@ -35,21 +35,30 @@ export interface FullClientBrowserMeta {
 }
 
 export interface GpsPingPayload {
-  permission: 'granted' | 'denied'
+  permission: 'granted' | 'denied' | 'unavailable' | 'timeout'
   lat?: number
   lng?: number
   accuracy?: number
+  errorMessage?: string
 }
 
 const SAMSUNG_PREFIX_MAP: Array<[RegExp, string]> = [
-  [/^SM-A16/i, 'Samsung A16'],
-  [/^SM-A15/i, 'Samsung A15'],
+  [/^SM-A05/i, 'Samsung A05'],
+  [/^SM-A06/i, 'Samsung A06'],
   [/^SM-A14/i, 'Samsung A14'],
+  [/^SM-A15/i, 'Samsung A15'],
+  [/^SM-A16/i, 'Samsung A16'],
+  [/^SM-A17/i, 'Samsung A17'],
   [/^SM-A25/i, 'Samsung A25'],
+  [/^SM-A26/i, 'Samsung A26'],
   [/^SM-A34/i, 'Samsung A34'],
   [/^SM-A35/i, 'Samsung A35'],
+  [/^SM-A36/i, 'Samsung A36'],
   [/^SM-A54/i, 'Samsung A54'],
   [/^SM-A55/i, 'Samsung A55'],
+  [/^SM-A56/i, 'Samsung A56'],
+  [/^SM-S938/i, 'Samsung S25 Ultra'],
+  [/^SM-S93/i, 'Samsung S25'],
   [/^SM-S928/i, 'Samsung S24 Ultra'],
   [/^SM-S92/i, 'Samsung S24'],
   [/^SM-S91/i, 'Samsung S23'],
@@ -243,7 +252,8 @@ const gpsState: {
   enabled: boolean
   promptedThisSession: boolean
   checkInProgress: boolean
-  permission: 'granted' | 'denied' | 'prompt' | 'disabled'
+  permission: 'granted' | 'denied' | 'prompt' | 'disabled' | 'unavailable' | 'timeout'
+  gpsError?: string
   lat?: number
   lng?: number
   accuracy?: number
@@ -256,7 +266,18 @@ const gpsState: {
   lastFetchedAt: 0,
 }
 
-let pendingOnFirstResolved: ((payload: GpsPingPayload) => void) | undefined
+let locationPingReporter: ((payload: GpsPingPayload) => void) | undefined
+let lastReportedSignature = ''
+
+function emitLocationPingOnce(payload: GpsPingPayload): void {
+  if (!locationPingReporter) return
+  const sig = `${payload.permission}:${payload.errorMessage ?? ''}:${
+    typeof payload.lat === 'number' ? payload.lat.toFixed(3) : ''
+  }`
+  if (sig === lastReportedSignature) return
+  lastReportedSignature = sig
+  locationPingReporter(payload)
+}
 
 function persistGrantedHint(granted: boolean): void {
   try {
@@ -276,13 +297,11 @@ async function queryGeolocationPermissionState(): Promise<'granted' | 'denied' |
       const status = await navigator.permissions.query({ name: 'geolocation' })
       status.onchange = () => {
         if (!gpsState.enabled) return
-        if (status.state === 'granted' && gpsPromptModalOpen.value) {
+        if (status.state === 'granted') {
           gpsPromptModalOpen.value = false
           gpsState.promptedThisSession = true
           requestBrowserGps(true)
-        } else if (status.state === 'denied' && gpsPromptModalOpen.value) {
-          gpsPromptModalOpen.value = false
-          gpsState.promptedThisSession = true
+        } else if (status.state === 'denied' && !gpsRequesting.value) {
           gpsState.permission = 'denied'
           persistGrantedHint(false)
         }
@@ -306,80 +325,152 @@ async function queryGeolocationPermissionState(): Promise<'granted' | 'denied' |
   return 'prompt'
 }
 
-function requestBrowserGps(emitFirstPing: boolean, onSettled?: () => void): void {
+function requestBrowserGps(emitPing: boolean): void {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-    onSettled?.()
+    gpsRequesting.value = false
+    gpsPromptModalOpen.value = false
     return
   }
 
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      gpsState.permission = 'granted'
-      gpsState.lat = pos.coords.latitude
-      gpsState.lng = pos.coords.longitude
-      gpsState.accuracy = pos.coords.accuracy
-      gpsState.lastFetchedAt = Date.now()
-      persistGrantedHint(true)
-      onSettled?.()
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    gpsRequesting.value = false
+    gpsPromptModalOpen.value = false
+    gpsState.permission = 'denied'
+    gpsState.gpsError = 'Trình duyệt yêu cầu HTTPS để truy cập GPS'
+    if (emitPing) {
+      emitLocationPingOnce({
+        permission: 'denied',
+        errorMessage: gpsState.gpsError,
+      })
+    }
+    return
+  }
 
-      if (emitFirstPing && pendingOnFirstResolved) {
-        const cb = pendingOnFirstResolved
-        pendingOnFirstResolved = undefined
-        cb({
-          permission: 'granted',
-          lat: gpsState.lat,
-          lng: gpsState.lng,
-          accuracy: gpsState.accuracy,
+  const startedAt = Date.now()
+
+  const handleSuccess = (pos: GeolocationPosition) => {
+    gpsState.permission = 'granted'
+    gpsState.gpsError = undefined
+    gpsState.lat = pos.coords.latitude
+    gpsState.lng = pos.coords.longitude
+    gpsState.accuracy = pos.coords.accuracy
+    gpsState.lastFetchedAt = Date.now()
+    persistGrantedHint(true)
+
+    gpsRequesting.value = false
+    gpsPromptModalOpen.value = false
+
+    if (emitPing) {
+      emitLocationPingOnce({
+        permission: 'granted',
+        lat: gpsState.lat,
+        lng: gpsState.lng,
+        accuracy: gpsState.accuracy,
+      })
+    }
+  }
+
+  const handleFinalError = (err: GeolocationPositionError) => {
+    gpsState.lastFetchedAt = Date.now()
+    gpsRequesting.value = false
+    gpsPromptModalOpen.value = false
+    const elapsed = Date.now() - startedAt
+
+    if (err.code === 1) {
+      gpsState.permission = 'denied'
+      persistGrantedHint(false)
+      gpsState.gpsError =
+        elapsed < 450
+          ? 'Trình duyệt hoặc Cài đặt máy đang chặn sẵn quyền Vị trí (code 1)'
+          : 'Người dùng từ chối quyền vị trí (code 1)'
+
+      if (emitPing) {
+        emitLocationPingOnce({
+          permission: 'denied',
+          errorMessage: gpsState.gpsError,
         })
       }
-    },
-    (err) => {
-      gpsState.lastFetchedAt = Date.now()
-      onSettled?.()
+      return
+    }
 
-      // Code 1 = PERMISSION_DENIED
-      if (err.code === 1) {
-        gpsState.permission = 'denied'
-        persistGrantedHint(false)
-        if (emitFirstPing && pendingOnFirstResolved) {
-          const cb = pendingOnFirstResolved
-          pendingOnFirstResolved = undefined
-          cb({ permission: 'denied' })
-        }
+    if (err.code === 2) {
+      gpsState.permission = 'unavailable'
+      gpsState.gpsError = 'Thiết bị đang tắt Vị trí (GPS) hệ thống (code 2)'
+      if (emitPing) {
+        emitLocationPingOnce({
+          permission: 'unavailable',
+          errorMessage: gpsState.gpsError,
+        })
       }
+      return
+    }
+
+    gpsState.permission = 'timeout'
+    gpsState.gpsError = 'Quá thời gian chờ phản hồi vị trí (code 3)'
+    if (emitPing) {
+      emitLocationPingOnce({
+        permission: 'timeout',
+        errorMessage: gpsState.gpsError,
+      })
+    }
+  }
+
+  // Stage 1: Request high accuracy GPS silently in background
+  navigator.geolocation.getCurrentPosition(
+    handleSuccess,
+    (stage1Err) => {
+      // Stage 2: Indoors on Android 4G/Wi-Fi, fallback silently to fast Fused Network location
+      if (stage1Err.code === 2 || stage1Err.code === 3) {
+        navigator.geolocation.getCurrentPosition(handleSuccess, handleFinalError, {
+          enableHighAccuracy: false,
+          timeout: 10_000,
+          maximumAge: 300_000,
+        })
+        return
+      }
+      handleFinalError(stage1Err)
     },
     {
       enableHighAccuracy: true,
-      timeout: 10_000,
-      maximumAge: 60_000,
+      timeout: 15_000,
+      maximumAge: 120_000,
     },
   )
 }
 
 /**
- * Triggered directly from the user's click on the Shift Verification pre-prompt modal.
- * Calling getCurrentPosition synchronously inside the click gesture ensures mobile
- * browsers reliably display the native permission prompt.
+ * Triggered directly from the user's click on the Shift Verification modal.
+ * Fires getCurrentPosition synchronously within the user gesture, then immediately
+ * closes our custom modal so the user's workflow is never blocked or interrupted.
  */
 export function confirmShiftLocationGps(): void {
   if (gpsRequesting.value) return
   gpsRequesting.value = true
   gpsState.promptedThisSession = true
 
-  requestBrowserGps(true, () => {
-    gpsRequesting.value = false
-    gpsPromptModalOpen.value = false
-  })
+  try {
+    requestBrowserGps(true)
+  } catch {
+    // Never fail or block UI if geolocation throws synchronously
+  } finally {
+    // Close our modal right away so the screen stays bright & unblocked for
+    // the native browser permission prompt (and never freezes if phone GPS is off)
+    setTimeout(() => {
+      gpsPromptModalOpen.value = false
+      gpsRequesting.value = false
+    }, 150)
+  }
 }
 
 export function syncGpsTrackingSetting(
   enabled: boolean,
-  onFirstResolved?: (payload: GpsPingPayload) => void,
+  onResolved?: (payload: GpsPingPayload) => void,
 ): void {
   gpsState.enabled = enabled
 
   if (!enabled) {
     gpsState.permission = 'disabled'
+    gpsState.gpsError = undefined
     gpsPromptModalOpen.value = false
     gpsRequesting.value = false
     return
@@ -389,8 +480,8 @@ export function syncGpsTrackingSetting(
     return
   }
 
-  if (onFirstResolved && !gpsState.promptedThisSession) {
-    pendingOnFirstResolved = onFirstResolved
+  if (onResolved) {
+    locationPingReporter = onResolved
   }
 
   if (gpsState.checkInProgress || gpsPromptModalOpen.value || gpsRequesting.value) {
@@ -432,13 +523,13 @@ export function syncGpsTrackingSetting(
         // Permanently blocked in browser settings -> record once and fallback to IP
         gpsState.promptedThisSession = true
         gpsState.permission = 'denied'
+        gpsState.gpsError = 'Trình duyệt đã đặt Chặn vị trí cho trang này'
         gpsState.lastFetchedAt = Date.now()
         persistGrantedHint(false)
-        if (pendingOnFirstResolved) {
-          const cb = pendingOnFirstResolved
-          pendingOnFirstResolved = undefined
-          cb({ permission: 'denied' })
-        }
+        emitLocationPingOnce({
+          permission: 'denied',
+          errorMessage: gpsState.gpsError,
+        })
         return
       }
 
@@ -459,7 +550,8 @@ export function getClientGeoHeader(): string {
   ) {
     return `${gpsState.lat},${gpsState.lng},${Math.round(gpsState.accuracy ?? 0)},granted`
   }
-  return `,,,${gpsState.permission}`
+  const errPart = gpsState.gpsError ? encodeURIComponent(gpsState.gpsError) : ''
+  return `,,,${gpsState.permission},${errPart}`
 }
 
 const SESSION_KEY = 'rkk_csj_session_id'
