@@ -5,6 +5,7 @@ import AppBottomNav from '@/components/layout/AppBottomNav.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import PageContainer from '@/components/layout/PageContainer.vue'
+import ShiftLocationModal from '@/components/shared/ShiftLocationModal.vue'
 const mobileSidebarOpen = ref(false)
 </script>
 
@@ -34,5 +35,7 @@ const mobileSidebarOpen = ref(false)
         <AppBottomNav />
       </div>
     </div>
+
+    <ShiftLocationModal />
   </div>
 </template>
