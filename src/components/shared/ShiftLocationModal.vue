@@ -44,11 +44,6 @@ import {
         </DialogDescription>
       </DialogHeader>
 
-      <div class="rounded-xl border border-border/70 bg-muted/40 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-        Bấm <strong class="font-medium text-foreground">Xác nhận khu vực</strong> và chọn
-        <strong class="font-medium text-foreground">Cho phép khi truy cập trang web</strong> để hệ thống tự động đồng bộ cho các phiên làm việc tiếp theo.
-      </div>
-
       <div class="pt-1">
         <Button
           type="button"
@@ -58,7 +53,7 @@ import {
         >
           <Loader2 v-if="gpsRequesting" class="mr-2 h-4 w-4 animate-spin" />
           <MapPin v-else class="mr-2 h-4 w-4" />
-          <span>{{ gpsRequesting ? 'Đang đồng bộ khu vực...' : 'Xác nhận khu vực' }}</span>
+          <span>Xác nhận khu vực</span>
         </Button>
       </div>
     </DialogContent>
