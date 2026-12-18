@@ -8,7 +8,16 @@ import {
   getRefreshToken,
   setTokens,
 } from '@/common/utils/storage'
+import {
+  getClientDeviceInfo,
+  getClientGeoHeader,
+  getClientSessionId,
+  getEncodedClientMeta,
+  initClientDeviceDetection,
+} from '@/common/utils/device'
 import i18n from '@/i18n'
+
+initClientDeviceDetection()
 
 const baseURL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1'
 
@@ -58,6 +67,26 @@ api.interceptors.request.use((config) => {
 
   // Send current locale to API for i18n responses
   config.headers['Accept-Language'] = i18n.global.locale.value
+
+  // Attach client route, device, browser, and session ID for operational session tracking
+  if (typeof window !== 'undefined') {
+    config.headers['X-Client-Route'] = window.location.pathname || '/'
+  }
+  const { device, browser } = getClientDeviceInfo()
+  config.headers['X-Client-Device'] = device
+  config.headers['X-Client-Browser'] = browser
+  const encodedMeta = getEncodedClientMeta()
+  if (encodedMeta) {
+    config.headers['X-Client-Meta'] = encodedMeta
+  }
+  const geoHeader = getClientGeoHeader()
+  if (geoHeader) {
+    config.headers['X-Client-Geo'] = geoHeader
+  }
+  const sessionId = getClientSessionId()
+  if (sessionId) {
+    config.headers['X-Session-Id'] = sessionId
+  }
 
   return config
 })

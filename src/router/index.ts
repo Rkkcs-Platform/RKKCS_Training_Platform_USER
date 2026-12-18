@@ -5,6 +5,8 @@ import {
 } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { setLocale, type AppLocale } from '@/i18n'
+import { api } from '@/services/api'
+import { syncGpsTrackingSetting } from '@/common/utils/device'
 
 function routeRequiresAuth(to: RouteLocationNormalized) {
   return to.matched.some((record) => record.meta.requiresAuth)
@@ -140,6 +142,20 @@ router.beforeEach(async (to) => {
       if (data.language && !sessionStorage.getItem('rkk-csj-lang-initialized')) {
         setLocale(data.language as AppLocale)
       }
+      if (authStore.isAuthenticated) {
+        syncGpsTrackingSetting(Boolean(data.locationTrackingEnabled), (payload) => {
+          const activeRoute =
+            typeof window !== 'undefined'
+              ? `${window.location.pathname}${window.location.search}`
+              : to.fullPath
+          void api
+            .post('/user/session-events/location', {
+              ...payload,
+              route: activeRoute || to.fullPath,
+            })
+            .catch(() => undefined)
+        })
+      }
       if (data.maintenance) {
         return { name: 'maintenance' }
       }
@@ -179,6 +195,20 @@ router.beforeEach(async (to) => {
   }
 
   return true
+})
+
+router.afterEach((to, from) => {
+  const authStore = useAuthStore()
+  if (!authStore.isAuthenticated) return
+  if (to.name === 'login' || to.name === 'maintenance') return
+  if (from.matched.length > 0 && to.fullPath === from.fullPath) return
+
+  void api
+    .post('/user/session-events/navigate', {
+      route: to.fullPath,
+      routeName: String(to.name ?? ''),
+    })
+    .catch(() => undefined)
 })
 
 export default router
